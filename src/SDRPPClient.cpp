@@ -12,6 +12,7 @@
 #include <arpa/inet.h>
 #include <sys/socket.h>
 #include <netinet/tcp.h>
+#include <netdb.h>
 #include <errno.h>
 #include <zstd.h>
 
@@ -51,16 +52,26 @@ bool SDRPPClient::connectToServer(const std::string& ip, int port) {
     setsockopt(_controlSocket, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof(tv));
     setsockopt(_controlSocket, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof(tv));
 
-    sockaddr_in serverAddr{};
-    serverAddr.sin_family = AF_INET;
-    serverAddr.sin_port = htons(port);
-    if (inet_pton(AF_INET, ip.c_str(), &serverAddr.sin_addr) <= 0) {
+    struct addrinfo hints{}, *res = nullptr;
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    std::string portStr = std::to_string(port);
+    if (getaddrinfo(ip.c_str(), portStr.c_str(), &hints, &res) != 0 || !res) {
         close(_controlSocket);
         _controlSocket = -1;
         return false;
     }
 
-    if (connect(_controlSocket, reinterpret_cast<struct sockaddr*>(&serverAddr), sizeof(serverAddr)) < 0) {
+    bool connected = false;
+    for (struct addrinfo* rp = res; rp != nullptr; rp = rp->ai_next) {
+        if (connect(_controlSocket, rp->ai_addr, rp->ai_addrlen) == 0) {
+            connected = true;
+            break;
+        }
+    }
+    freeaddrinfo(res);
+
+    if (!connected) {
         close(_controlSocket);
         _controlSocket = -1;
         return false;
@@ -89,17 +100,9 @@ bool SDRPPClient::connectToServer(const std::string& ip, int port) {
         disconnect();
         return false;
     }
-    if (respLen < 8 || respLen > 500000) {
-        disconnect();
-        return false;
-    }
-    size_t bodyLen = respLen - 8;
-    if (bodyLen > 0) {
-        std::vector<uint8_t> body(bodyLen, 0);
-        if (!recvAll(_controlSocket, body.data(), bodyLen, 0)) {
-            disconnect();
-            return false;
-        }
+    if (respLen > 8) {
+        std::vector<uint8_t> discard(respLen - 8);
+        recvAll(_controlSocket, discard.data(), discard.size(), 0);
     }
 
     return true;
