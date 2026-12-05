@@ -226,7 +226,7 @@ void SoapySDRPlusPlus::setGainMode(const int, const size_t, const bool automatic
 
     for (const auto& item : caps.settings) {
         if (!item.isChoice && item.key.find("agc") != std::string::npos) {
-            if (item.key == "tuner_agc" || item.key.find("lna_agc") != std::string::npos || item.key.find("mix_agc") != std::string::npos) {
+            if (item.key == "tuner_agc" || item.key.find("lna_agc") != std::string::npos || item.key.find("mixer_agc") != std::string::npos) {
                 _settingValues[item.key] = automatic ? "true" : "false";
                 _client.sendWidgetBool(item.widgetName, automatic);
                 sent = true;
@@ -239,7 +239,13 @@ void SoapySDRPlusPlus::setGainMode(const int, const size_t, const bool automatic
     }
 
     if (!automatic) {
-        _client.setGain("", _currentGain);
+        if (!_stageGains.empty()) {
+            for (const auto& kv : _stageGains) {
+                _client.setGain(kv.first, kv.second);
+            }
+        } else {
+            _client.setGain("", _currentGain);
+        }
     }
 }
 
@@ -483,6 +489,8 @@ void SoapySDRPlusPlus::writeSetting(const std::string &key, const std::string &v
                 }
                 if (key == "gain_mode" && !_agcEnabled) {
                     for (const auto& kv : _stageGains) {
+                        if (kv.first == "LNA" && _settingValues["lna_agc"] == "true") continue;
+                        if (kv.first == "MIXER" && _settingValues["mixer_agc"] == "true") continue;
                         _client.setGain(kv.first, kv.second);
                     }
                 }

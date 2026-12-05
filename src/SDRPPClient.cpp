@@ -700,19 +700,18 @@ bool SDRPPClient::selectDevice(const std::string& sourceName, const std::string&
         }
 
         SDRHardwareCaps initialCaps = _currentCaps;
+        std::vector<std::vector<std::string>> gainsByMode(choiceItem.choiceWidgets.size());
 
         struct timeval shortTv { 0, 300000 };
         setsockopt(_controlSocket, SOL_SOCKET, SO_RCVTIMEO, (const char*)&shortTv, sizeof(shortTv));
 
         for (size_t idx = 0; idx < choiceItem.choiceWidgets.size(); ++idx) {
             if (idx == initialIdx) {
+                gainsByMode[idx] = initialCaps.gainOrder;
                 for (const auto& gName : initialCaps.gainOrder) {
                     mergedCaps.gains[gName] = initialCaps.gains[gName];
                     mergedCaps.gainWidgets[gName] = initialCaps.gainWidgets[gName];
                     mergedCaps.gainIsFloat[gName] = initialCaps.gainIsFloat[gName];
-                    if (std::find(mergedCaps.gainOrder.begin(), mergedCaps.gainOrder.end(), gName) == mergedCaps.gainOrder.end()) {
-                        mergedCaps.gainOrder.push_back(gName);
-                    }
                 }
                 continue;
             }
@@ -730,14 +729,13 @@ bool SDRPPClient::selectDevice(const std::string& sourceName, const std::string&
                 std::vector<uint8_t> b(len - 8, 0);
                 if (!b.empty() && !recvAll(_controlSocket, b.data(), b.size(), 0)) break;
                 if (op == 1) {
+                    _currentCaps.gainOrder.clear();
                     parseDynamicCapabilities(b);
+                    gainsByMode[idx] = _currentCaps.gainOrder;
                     for (const auto& gName : _currentCaps.gainOrder) {
                         mergedCaps.gains[gName] = _currentCaps.gains[gName];
                         mergedCaps.gainWidgets[gName] = _currentCaps.gainWidgets[gName];
                         mergedCaps.gainIsFloat[gName] = _currentCaps.gainIsFloat[gName];
-                        if (std::find(mergedCaps.gainOrder.begin(), mergedCaps.gainOrder.end(), gName) == mergedCaps.gainOrder.end()) {
-                            mergedCaps.gainOrder.push_back(gName);
-                        }
                     }
                     for (const auto& s : _currentCaps.settings) {
                         bool exists = false;
@@ -750,6 +748,15 @@ bool SDRPPClient::selectDevice(const std::string& sourceName, const std::string&
                         mergedCaps.agcWidgetName = _currentCaps.agcWidgetName;
                     }
                     break;
+                }
+            }
+        }
+
+        mergedCaps.gainOrder.clear();
+        for (size_t m = 0; m < gainsByMode.size(); ++m) {
+            for (const auto& gName : gainsByMode[m]) {
+                if (std::find(mergedCaps.gainOrder.begin(), mergedCaps.gainOrder.end(), gName) == mergedCaps.gainOrder.end()) {
+                    mergedCaps.gainOrder.push_back(gName);
                 }
             }
         }
