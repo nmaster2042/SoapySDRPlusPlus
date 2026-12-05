@@ -13,6 +13,7 @@
 #include <sys/socket.h>
 #include <netinet/tcp.h>
 #include <errno.h>
+#include <zstd.h>
 
 SDRPPClient::~SDRPPClient() {
     disconnect();
@@ -812,6 +813,27 @@ bool SDRPPClient::setSampleType(int pcmType) {
     return ok;
 }
 
+bool SDRPPClient::setCompression(bool enabled) {
+    std::lock_guard<std::mutex> lock(_cmdMutex);
+    _compression = enabled;
+    if (_controlSocket < 0) return false;
+
+    uint32_t opcode = 0;
+    uint32_t cmdId = 0x07;
+    uint8_t compByte = enabled ? 1 : 0;
+    uint32_t totalLen = 8 + 4 + 1;
+
+    std::vector<uint8_t> pkt(totalLen, 0);
+    std::memcpy(pkt.data() + 0, &opcode, 4);
+    std::memcpy(pkt.data() + 4, &totalLen, 4);
+    std::memcpy(pkt.data() + 8, &cmdId, 4);
+    *(pkt.data() + 12) = compByte;
+
+    bool ok = (send(_controlSocket, pkt.data(), pkt.size(), 0) == static_cast<ssize_t>(pkt.size()));
+    if (ok) usleep(10000);
+    return ok;
+}
+
 bool SDRPPClient::setGain(const std::string& gainName, double value) {
     if (_controlSocket < 0 || _currentCaps.gainWidgets.empty()) return false;
 
@@ -858,6 +880,7 @@ bool SDRPPClient::startStreaming() {
     if (_controlSocket < 0) return false;
 
     setSampleType(_sampleType);
+    setCompression(_compression);
 
     uint32_t opcode = 0;
     uint32_t totalLen = 8 + 4;
@@ -928,6 +951,7 @@ int SDRPPClient::readIQSamples(void* outBuffer, size_t maxElems, bool asFloat32,
     }
 
     static std::vector<uint8_t> pktBuf;
+    static std::vector<uint8_t> decompBuf;
 
     while (true) {
         uint32_t opcode = 0, totalLen = 0;
@@ -939,15 +963,31 @@ int SDRPPClient::readIQSamples(void* outBuffer, size_t maxElems, bool asFloat32,
         if (pktBuf.size() < bodyLen) pktBuf.resize(bodyLen);
         if (bodyLen > 0 && !recvAll(_dataSocket, pktBuf.data(), bodyLen, 0)) return -2;
 
-        if (opcode != 2 || bodyLen <= 8) continue;
+        if (opcode != 2 && opcode != 3) continue;
 
-        uint8_t pcmType = *(pktBuf.data() + 2);
+        const uint8_t* frameData = pktBuf.data();
+        size_t frameLen = bodyLen;
+
+        if (opcode == 3) {
+            unsigned long long origSize = ZSTD_getFrameContentSize(pktBuf.data(), bodyLen);
+            size_t targetSize = (origSize != ZSTD_CONTENTSIZE_UNKNOWN && origSize != ZSTD_CONTENTSIZE_ERROR && origSize <= 4000000)
+            ? static_cast<size_t>(origSize) : 4000000;
+            if (decompBuf.size() < targetSize) decompBuf.resize(targetSize);
+            size_t dSize = ZSTD_decompress(decompBuf.data(), decompBuf.size(), pktBuf.data(), bodyLen);
+            if (ZSTD_isError(dSize) || dSize <= 8) continue;
+            frameData = decompBuf.data();
+            frameLen = dSize;
+        } else if (frameLen <= 8) {
+            continue;
+        }
+
+        uint8_t pcmType = *(frameData + 2);
         float iqScale = 1.0f;
-        std::memcpy(&iqScale, pktBuf.data() + 4, 4);
+        std::memcpy(&iqScale, frameData + 4, 4);
         if (!std::isfinite(iqScale) || iqScale <= 0.0f || iqScale > 100.0f) iqScale = 1.0f;
 
-        const uint8_t* iqData = pktBuf.data() + 8;
-        size_t iqBytes = bodyLen - 8;
+        const uint8_t* iqData = frameData + 8;
+        size_t iqBytes = frameLen - 8;
 
         if (pcmType == 0) {
             const int8_t* src = reinterpret_cast<const int8_t*>(iqData);
@@ -1020,4 +1060,5 @@ int SDRPPClient::readIQSamples(void* outBuffer, size_t maxElems, bool asFloat32,
         }
     }
 }
+
 

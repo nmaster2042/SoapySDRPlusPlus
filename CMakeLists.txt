@@ -1,14 +1,18 @@
 cmake_minimum_required(VERSION 3.10)
-project(SoapySDRPlusPlus CXX)
-
-# Module version
-project(SoapySDRPlusPlus VERSION 0.1.0 LANGUAGES CXX C)
+project(SoapySDRPlusPlus VERSION 0.2.0 LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(SoapySDR "0.8.0" REQUIRED)
-include_directories(${SoapySDR_INCLUDE_DIRS} include)
+find_path(ZSTD_INCLUDE_DIR zstd.h REQUIRED)
+find_library(ZSTD_LIBRARY zstd REQUIRED)
+
+include_directories(
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${SoapySDR_INCLUDE_DIRS}
+    ${ZSTD_INCLUDE_DIR}
+)
 
 SOAPY_SDR_MODULE_UTIL(
     TARGET sdrppSupport
@@ -17,6 +21,7 @@ SOAPY_SDR_MODULE_UTIL(
         src/SoapySDRPlusPlus.cpp
     LIBRARIES
         ${SoapySDR_LIBRARIES}
+        ${ZSTD_LIBRARY}
         pthread
 )
 
@@ -31,4 +36,5 @@ if(NOT TARGET uninstall)
         COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_BINARY_DIR}/cmake_uninstall.cmake
     )
 endif()
+
 

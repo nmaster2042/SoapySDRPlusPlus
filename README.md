@@ -15,6 +15,7 @@
   * Standardized **1 dB** integer step across all gain and attenuator sliders.
 * **High-Throughput IQ Streaming:** Real-time `CF32` (`float32`) and `CS16` (`int16`) streaming with an internal ring buffer to prevent packet drops.
 - **Selectable network IQ format (`stream_format`)**: `Int8`, `Int16`, `Float32`
+- **Lossless Zstd IQ stream compression (`compression`)**: reduces network bandwidth by up to 5x over Wi-Fi or WAN links
 - **Accurate signal amplitude scaling (`iqScale`)** matching native SDR++ client dBFS levels and waterfall colors
 
 

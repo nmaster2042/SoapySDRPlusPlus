@@ -57,6 +57,8 @@ public:
     bool setSampleRate(double rateHz);
     bool setSampleType(int pcmType); // 0 = Int8, 1 = Int16, 2 = Float32
     int getSampleType() const { return _sampleType; }
+    bool setCompression(bool enabled);
+    bool getCompression() const { return _compression; }
     bool setGain(const std::string& gainName, double value);
 
     bool startStreaming();
@@ -73,6 +75,7 @@ private:
     int _port;
     int _controlSocket;
     int _sampleType = 1; // 1 = Int16 par défaut
+    bool _compression = false;
     int _dataSocket;
     std::atomic<bool> _isStreaming;
     std::map<std::string, int> _sourceNameToIndex;

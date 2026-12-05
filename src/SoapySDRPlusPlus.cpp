@@ -317,6 +317,14 @@ SoapySDR::ArgInfoList SoapySDRPlusPlus::getSettingInfo() const {
     fmtInfo.options = { "Int8", "Int16", "Float32" };
     infoList.push_back(fmtInfo);
 
+    SoapySDR::ArgInfo compInfo;
+    compInfo.key = "compression";
+    compInfo.name = "Compression";
+    compInfo.description = "Enable Zstd lossless IQ stream compression";
+    compInfo.type = SoapySDR::ArgInfo::BOOL;
+    compInfo.value = readSetting("compression");
+    infoList.push_back(compInfo);
+
     return infoList;
 }
 
@@ -327,6 +335,13 @@ void SoapySDRPlusPlus::writeSetting(const std::string &key, const std::string &v
         if (normVal == "Int8") _client.setSampleType(0);
         else if (normVal == "Float32") _client.setSampleType(2);
         else _client.setSampleType(1);
+        return;
+    }
+
+    if (key == "compression") {
+        bool bVal = (value == "true" || value == "1");
+        _settingValues[key] = bVal ? "true" : "false";
+        _client.setCompression(bVal);
         return;
     }
 
@@ -365,6 +380,10 @@ std::string SoapySDRPlusPlus::readSetting(const std::string &key) const {
         if (t == 0) return "Int8";
         if (t == 2) return "Float32";
         return "Int16";
+    }
+
+    if (key == "compression") {
+        return _client.getCompression() ? "true" : "false";
     }
 
     const auto& caps = _client.getHardwareCaps();
