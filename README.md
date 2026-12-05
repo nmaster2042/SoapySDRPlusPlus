@@ -42,7 +42,7 @@ On Debian / Ubuntu / Linux Mint:
 
 ```bash
 sudo apt update
-sudo apt install build-essential cmake libsoapysdr-dev soapysdr-tools
+sudo apt install build-essential cmake libsoapysdr-dev soapysdr-tools libzstd-dev
 ```
 
 ---
@@ -94,10 +94,28 @@ SoapySDRUtil --probe="driver=sdrpp,server=192.168.1.1:5259"
 ```
 
 ### Device arguments (`SoapySDR::Kwargs`)
-- `driver=sdrpp`
-- `server=192.168.1.1:5259` *(optional — auto-discovered on LAN if omitted)*
-- `sdr_target=HackRF` *(optional — e.g. `HackRF`, `Airspy`, `RTL-SDR`, `SDRplay`)*
-- `stream_format=Int16` *(optional — `Int8`, `Int16`, or `Float32`)*
+
+| Argument | Description | Example |
+| :--- | :--- | :--- |
+| `driver` | Driver identifier | `driver=sdrpp` |
+| `server` | Remote server IPv4 or DNS hostname and port *(auto-discovered on LAN if omitted)* | `server=192.168.1.1:5259` or `server=my-sdr.ddns.net:5259` |
+| `sdr_target` | Target SDR source module name on the server *(optional)* | `sdr_target=HackRF` |
+| `device` | Specific hardware device name or serial *(optional)* | `device=977c64de31365013` |
+| `stream_format` | Network IQ format: `Int8`, `Int16`, or `Float32` *(default: `Int16`)* | `stream_format=Int8` |
+| `compression` | Enable Zstd lossless IQ stream compression: `true` or `false` *(default: `false`)* | `compression=true` |
+| `freq_range` | Override reported RX frequency range(s) in Hz (`min:max`, comma-separated) | `freq_range=1e6:6e9` |
+
+### Customizing frequency ranges (`freq_ranges.json`)
+
+By default, `SoapySDRPlusPlus` installs `/usr/local/share/SoapySDRPlusPlus/freq_ranges.json`. You can override or add SDR models without recompiling by creating `~/.config/SoapySDRPlusPlus/freq_ranges.json`:
+
+```json
+{
+    "Airspy HF+": [[9000, 31000000], [60000000, 260000000]],
+    "Blog V4": [[500000, 1766000000]],
+    "HackRF": [[1000000, 6000000000]]
+}
+```
 
 ### 2. Using with Gqrx / CubicSDR / SDR++ / GNU Radio
 
