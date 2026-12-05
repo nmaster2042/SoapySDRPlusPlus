@@ -2,6 +2,9 @@
 #include <SoapySDR/Registry.hpp>
 #include <SoapySDR/Formats.hpp>
 #include <iostream>
+#include <fstream>
+#include <sstream>
+#include <cstdlib>
 #include <stdexcept>
 #include <algorithm>
 #include <mutex>
@@ -12,6 +15,104 @@
 #include <poll.h>
 
 static std::recursive_mutex g_sdrppServerMutex;
+
+static SoapySDR::RangeList parseRangeListString(const std::string& str) {
+    SoapySDR::RangeList list;
+    std::stringstream ss(str);
+    std::string segment;
+    while (std::getline(ss, segment, ',')) {
+        size_t colon = segment.find(':');
+        if (colon != std::string::npos) {
+            try {
+                double fMin = std::stod(segment.substr(0, colon));
+                double fMax = std::stod(segment.substr(colon + 1));
+                if (fMax >= fMin) list.emplace_back(fMin, fMax);
+            } catch (...) {}
+        }
+    }
+    return list;
+}
+
+static SoapySDR::RangeList parseRangeListAtKeyPos(const std::string& content, size_t afterKeyPos) {
+    size_t colonPos = content.find(':', afterKeyPos);
+    if (colonPos == std::string::npos) return {};
+    size_t outerStart = content.find('[', colonPos);
+    if (outerStart == std::string::npos) return {};
+
+    int depth = 0;
+    size_t outerEnd = std::string::npos;
+    for (size_t i = outerStart; i < content.size(); ++i) {
+        if (content[i] == '[') depth++;
+        else if (content[i] == ']') {
+            depth--;
+            if (depth == 0) { outerEnd = i; break; }
+        }
+    }
+    if (outerEnd == std::string::npos) return {};
+
+    SoapySDR::RangeList list;
+    size_t pos = outerStart + 1;
+    while (pos < outerEnd) {
+        size_t innerStart = content.find('[', pos);
+        if (innerStart == std::string::npos || innerStart >= outerEnd) break;
+        size_t innerEnd = content.find(']', innerStart);
+        if (innerEnd == std::string::npos || innerEnd > outerEnd) break;
+        std::string pairStr = content.substr(innerStart + 1, innerEnd - innerStart - 1);
+        size_t comma = pairStr.find(',');
+        if (comma != std::string::npos) {
+            try {
+                double fMin = std::stod(pairStr.substr(0, comma));
+                double fMax = std::stod(pairStr.substr(comma + 1));
+                if (fMax >= fMin) list.emplace_back(fMin, fMax);
+            } catch (...) {}
+        }
+        pos = innerEnd + 1;
+    }
+    return list;
+}
+
+static SoapySDR::RangeList loadFreqRangesFromFile(const std::string& filePath, const std::string& targetSDR, const std::string& targetDevice) {
+    std::ifstream in(filePath);
+    if (!in.is_open()) return {};
+    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+
+    if (!targetDevice.empty()) {
+        size_t q1 = 0;
+        while ((q1 = content.find('"', q1)) != std::string::npos) {
+            size_t q2 = content.find('"', q1 + 1);
+            if (q2 == std::string::npos) break;
+            std::string keyName = content.substr(q1 + 1, q2 - q1 - 1);
+            size_t nextNonSpace = content.find_first_not_of(" \t\r\n", q2 + 1);
+            if (nextNonSpace != std::string::npos && content[nextNonSpace] == ':' && !keyName.empty()) {
+                if (targetDevice.find(keyName) != std::string::npos) {
+                    auto list = parseRangeListAtKeyPos(content, q2 + 1);
+                    if (!list.empty()) return list;
+                }
+            }
+            q1 = q2 + 1;
+        }
+    }
+
+    if (!targetSDR.empty()) {
+        std::string key = "\"" + targetSDR + "\"";
+        size_t keyPos = content.find(key);
+        if (keyPos != std::string::npos) {
+            return parseRangeListAtKeyPos(content, keyPos + key.size());
+        }
+    }
+    return {};
+}
+
+static SoapySDR::RangeList lookupTargetFreqRanges(const std::string& targetSDR, const std::string& targetDevice) {
+    const char* home = std::getenv("HOME");
+    if (home) {
+        auto userList = loadFreqRangesFromFile(std::string(home) + "/.config/SoapySDRPlusPlus/freq_ranges.json", targetSDR, targetDevice);
+        if (!userList.empty()) return userList;
+    }
+    auto sysList = loadFreqRangesFromFile("/usr/local/share/SoapySDRPlusPlus/freq_ranges.json", targetSDR, targetDevice);
+    if (!sysList.empty()) return sysList;
+    return loadFreqRangesFromFile("/usr/share/SoapySDRPlusPlus/freq_ranges.json", targetSDR, targetDevice);
+}
 
 SoapySDRPlusPlus::SoapySDRPlusPlus(const SoapySDR::Kwargs &args)
 : _ip("127.0.0.1"), _port(5259), _currentSampleRate(1024000.0), _currentFrequency(100000000.0), _currentGain(0.0) {
@@ -78,6 +179,14 @@ SoapySDRPlusPlus::SoapySDRPlusPlus(const SoapySDR::Kwargs &args)
     _settingValues["stream_format"] = "Int16";
     if (args.count("stream_format") != 0) {
         writeSetting("stream_format", args.at("stream_format"));
+    }
+
+
+    if (args.count("freq_range") != 0 && !args.at("freq_range").empty()) {
+        _customFreqRanges = parseRangeListString(args.at("freq_range"));
+    }
+    if (_customFreqRanges.empty()) {
+        _customFreqRanges = lookupTargetFreqRanges(_targetSDR, _targetDevice);
     }
 
     _client.disconnect();
@@ -210,6 +319,9 @@ std::vector<std::string> SoapySDRPlusPlus::listFrequencies(const int direction, 
 
 SoapySDR::RangeList SoapySDRPlusPlus::getFrequencyRange(const int direction, const size_t) const {
     if (direction == SOAPY_SDR_RX) {
+        if (!_customFreqRanges.empty()) {
+            return _customFreqRanges;
+        }
         auto caps = _client.getHardwareCaps();
         if (caps.gains.empty() && !caps.sampleRates.empty()) {
             double maxRate = *std::max_element(caps.sampleRates.begin(), caps.sampleRates.end());
@@ -623,3 +735,4 @@ SoapySDR::KwargsList findSDRPP(const SoapySDR::Kwargs &args) {
 }
 
 static SoapySDR::Registry registerSDRPP("sdrpp", &findSDRPP, &makeSDRPP, SOAPY_SDR_ABI_VERSION);
+

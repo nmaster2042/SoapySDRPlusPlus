@@ -68,4 +68,5 @@ private:
     std::map<std::string, std::string> _settingValues;
     std::string _streamFormat;
     bool _agcEnabled = false;
+    SoapySDR::RangeList _customFreqRanges;
 };
