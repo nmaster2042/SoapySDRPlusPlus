@@ -283,6 +283,10 @@ std::vector<std::string> SDRPPClient::probeSourceDevices(int32_t sourceIndex) {
         char c = static_cast<char>(uiBuffer.at(ptr));
         if (c == '\0') {
             if (!currentDev.empty()) {
+                size_t hashPos = currentDev.find("##");
+                if (hashPos != std::string::npos) {
+                    currentDev = currentDev.substr(0, hashPos);
+                }
                 devices.push_back(currentDev);
                 currentDev.clear();
             }
