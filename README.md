@@ -36,6 +36,13 @@ SoapySDRPlusPlus/
 
 ---
 
+
+## Dependencies
+
+* **CMake** (>= 3.10) & C++17 compiler (`g++` / `clang++`)
+* **libsoapysdr-dev** (`SoapySDR`)
+* **libzstd-dev** (`Zstd`)
+
 ## Prerequisites
 
 On Debian / Ubuntu / Linux Mint:
