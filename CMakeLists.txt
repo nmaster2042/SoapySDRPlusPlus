@@ -1,8 +1,14 @@
 cmake_minimum_required(VERSION 3.10)
-project(SoapySDRPlusPlus VERSION 0.2.0 LANGUAGES CXX C)
+
+project(SoapySDRPlusPlus VERSION 0.3.0 LANGUAGES CXX C)
+
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+add_compile_options(-O3)
 
 find_package(SoapySDR "0.8.0" REQUIRED)
 find_path(ZSTD_INCLUDE_DIR zstd.h REQUIRED)

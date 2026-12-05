@@ -32,6 +32,8 @@ struct SDRHardwareCaps {
     std::vector<SDRSettingItem> settings;
 };
 
+struct ZSTD_DCtx_s;
+
 class SDRPPClient {
 public:
     SDRPPClient() : _port(5259), _controlSocket(-1), _dataSocket(-1), _isStreaming(false), _ringHead(0), _ringTail(0), _ringCount(0) {}
@@ -76,6 +78,7 @@ private:
     int _controlSocket;
     int _sampleType = 1; // 1 = Int16 par défaut
     bool _compression = false;
+    ZSTD_DCtx_s* _zstdDctx = nullptr;
     int _dataSocket;
     std::atomic<bool> _isStreaming;
     std::map<std::string, int> _sourceNameToIndex;

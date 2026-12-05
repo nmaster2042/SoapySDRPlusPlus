@@ -16,6 +16,7 @@
 #include <zstd.h>
 
 SDRPPClient::~SDRPPClient() {
+    if (_zstdDctx) { ZSTD_freeDCtx(_zstdDctx); _zstdDctx = nullptr; }
     disconnect();
 }
 
@@ -921,6 +922,7 @@ int SDRPPClient::readIQSamples(void* outBuffer, size_t maxElems, bool asFloat32,
     if (_dataSocket < 0 || !_isStreaming || maxElems == 0) return -1;
 
     static size_t ringReadOffset = 0;
+    size_t totalRead = 0;
 
     if (_ringCount > 0) {
         size_t toCopy = std::min(maxElems, _ringCount);
@@ -933,14 +935,15 @@ int SDRPPClient::readIQSamples(void* outBuffer, size_t maxElems, bool asFloat32,
         }
         ringReadOffset += toCopy;
         _ringCount -= toCopy;
+        totalRead += toCopy;
         if (_ringCount == 0) {
             _ringBuffer.clear();
             ringReadOffset = 0;
         }
-        return static_cast<int>(toCopy);
+        if (totalRead >= maxElems) return static_cast<int>(totalRead);
+    } else {
+        ringReadOffset = 0;
     }
-
-    ringReadOffset = 0;
 
     static long lastTimeout = -1;
     long effectiveTimeout = std::max(timeoutUs, 1000000L);
@@ -953,15 +956,18 @@ int SDRPPClient::readIQSamples(void* outBuffer, size_t maxElems, bool asFloat32,
     static std::vector<uint8_t> pktBuf;
     static std::vector<uint8_t> decompBuf;
 
-    while (true) {
+    while (totalRead < maxElems) {
         uint32_t opcode = 0, totalLen = 0;
-        if (!recvAll(_dataSocket, &opcode, 4, 0)) return (errno == EAGAIN || errno == EWOULDBLOCK) ? -1 : -2;
-        if (!recvAll(_dataSocket, &totalLen, 4, 0)) return -2;
+        if (!recvAll(_dataSocket, &opcode, 4, 0)) {
+            if (totalRead > 0) return static_cast<int>(totalRead);
+            return (errno == EAGAIN || errno == EWOULDBLOCK) ? -1 : -2;
+        }
+        if (!recvAll(_dataSocket, &totalLen, 4, 0)) return (totalRead > 0) ? static_cast<int>(totalRead) : -2;
         if (totalLen < 8 || totalLen > 4000000) return -2;
 
         size_t bodyLen = totalLen - 8;
         if (pktBuf.size() < bodyLen) pktBuf.resize(bodyLen);
-        if (bodyLen > 0 && !recvAll(_dataSocket, pktBuf.data(), bodyLen, 0)) return -2;
+        if (bodyLen > 0 && !recvAll(_dataSocket, pktBuf.data(), bodyLen, 0)) return (totalRead > 0) ? static_cast<int>(totalRead) : -2;
 
         if (opcode != 2 && opcode != 3) continue;
 
@@ -969,11 +975,14 @@ int SDRPPClient::readIQSamples(void* outBuffer, size_t maxElems, bool asFloat32,
         size_t frameLen = bodyLen;
 
         if (opcode == 3) {
+            if (!_zstdDctx) _zstdDctx = ZSTD_createDCtx();
             unsigned long long origSize = ZSTD_getFrameContentSize(pktBuf.data(), bodyLen);
             size_t targetSize = (origSize != ZSTD_CONTENTSIZE_UNKNOWN && origSize != ZSTD_CONTENTSIZE_ERROR && origSize <= 4000000)
             ? static_cast<size_t>(origSize) : 4000000;
             if (decompBuf.size() < targetSize) decompBuf.resize(targetSize);
-            size_t dSize = ZSTD_decompress(decompBuf.data(), decompBuf.size(), pktBuf.data(), bodyLen);
+            size_t dSize = _zstdDctx
+            ? ZSTD_decompressDCtx(_zstdDctx, decompBuf.data(), decompBuf.size(), pktBuf.data(), bodyLen)
+            : ZSTD_decompress(decompBuf.data(), decompBuf.size(), pktBuf.data(), bodyLen);
             if (ZSTD_isError(dSize) || dSize <= 8) continue;
             frameData = decompBuf.data();
             frameLen = dSize;
@@ -988,77 +997,81 @@ int SDRPPClient::readIQSamples(void* outBuffer, size_t maxElems, bool asFloat32,
 
         const uint8_t* iqData = frameData + 8;
         size_t iqBytes = frameLen - 8;
+        size_t needed = maxElems - totalRead;
 
         if (pcmType == 0) {
             const int8_t* src = reinterpret_cast<const int8_t*>(iqData);
             size_t packetElems = iqBytes / 2;
             if (packetElems == 0) continue;
-            size_t toCopy = std::min(maxElems, packetElems);
+            size_t toCopy = std::min(needed, packetElems);
             const float norm = iqScale / 128.0f;
             if (asFloat32) {
-                float* dst = reinterpret_cast<float*>(outBuffer);
+                float* dst = reinterpret_cast<float*>(outBuffer) + totalRead * 2;
                 for (size_t i = 0; i < toCopy * 2; ++i) dst[i] = static_cast<float>(src[i]) * norm;
             } else {
-                int16_t* dst = reinterpret_cast<int16_t*>(outBuffer);
-                for (size_t i = 0; i < toCopy * 2; ++i) dst[i] = static_cast<int16_t>(src[i] * 256.0f * iqScale);
+                int16_t* dst = reinterpret_cast<int16_t*>(outBuffer) + totalRead * 2;
+                const float s16 = 256.0f * iqScale;
+                for (size_t i = 0; i < toCopy * 2; ++i) dst[i] = static_cast<int16_t>(src[i] * s16);
             }
             if (toCopy < packetElems) {
                 size_t rem = packetElems - toCopy;
                 _ringBuffer.resize(rem * 2);
-                for (size_t i = 0; i < rem * 2; ++i) _ringBuffer[i] = static_cast<float>(src[toCopy * 2 + i]) * norm;
+                const int8_t* remSrc = src + toCopy * 2;
+                for (size_t i = 0; i < rem * 2; ++i) _ringBuffer[i] = static_cast<float>(remSrc[i]) * norm;
                 _ringCount = rem;
             }
-            return static_cast<int>(toCopy);
+            totalRead += toCopy;
         } else if (pcmType == 2) {
             const float* src = reinterpret_cast<const float*>(iqData);
             size_t packetElems = iqBytes / 8;
             if (packetElems == 0) continue;
-            size_t toCopy = std::min(maxElems, packetElems);
+            size_t toCopy = std::min(needed, packetElems);
             if (asFloat32) {
-                float* dst = reinterpret_cast<float*>(outBuffer);
-                for (size_t i = 0; i < toCopy * 2; ++i) {
-                    float v = src[i] * iqScale;
-                    dst[i] = std::isfinite(v) ? v : 0.0f;
+                float* dst = reinterpret_cast<float*>(outBuffer) + totalRead * 2;
+                if (iqScale == 1.0f) {
+                    std::memcpy(dst, src, toCopy * 2 * sizeof(float));
+                } else {
+                    for (size_t i = 0; i < toCopy * 2; ++i) dst[i] = src[i] * iqScale;
                 }
             } else {
-                int16_t* dst = reinterpret_cast<int16_t*>(outBuffer);
-                for (size_t i = 0; i < toCopy * 2; ++i) {
-                    float v = src[i] * iqScale;
-                    dst[i] = std::isfinite(v) ? static_cast<int16_t>(v * 32767.0f) : 0;
-                }
+                int16_t* dst = reinterpret_cast<int16_t*>(outBuffer) + totalRead * 2;
+                const float s16 = 32767.0f * iqScale;
+                for (size_t i = 0; i < toCopy * 2; ++i) dst[i] = static_cast<int16_t>(src[i] * s16);
             }
             if (toCopy < packetElems) {
                 size_t rem = packetElems - toCopy;
                 _ringBuffer.resize(rem * 2);
-                for (size_t i = 0; i < rem * 2; ++i) {
-                    float v = src[toCopy * 2 + i] * iqScale;
-                    _ringBuffer[i] = std::isfinite(v) ? v : 0.0f;
-                }
+                const float* remSrc = src + toCopy * 2;
+                for (size_t i = 0; i < rem * 2; ++i) _ringBuffer[i] = remSrc[i] * iqScale;
                 _ringCount = rem;
             }
-            return static_cast<int>(toCopy);
+            totalRead += toCopy;
         } else {
             const int16_t* src = reinterpret_cast<const int16_t*>(iqData);
             size_t packetElems = iqBytes / 4;
             if (packetElems == 0) continue;
-            size_t toCopy = std::min(maxElems, packetElems);
+            size_t toCopy = std::min(needed, packetElems);
             const float norm = iqScale / 32768.0f;
             if (asFloat32) {
-                float* dst = reinterpret_cast<float*>(outBuffer);
+                float* dst = reinterpret_cast<float*>(outBuffer) + totalRead * 2;
                 for (size_t i = 0; i < toCopy * 2; ++i) dst[i] = static_cast<float>(src[i]) * norm;
             } else {
-                int16_t* dst = reinterpret_cast<int16_t*>(outBuffer);
+                int16_t* dst = reinterpret_cast<int16_t*>(outBuffer) + totalRead * 2;
                 for (size_t i = 0; i < toCopy * 2; ++i) dst[i] = static_cast<int16_t>(src[i] * iqScale);
             }
             if (toCopy < packetElems) {
                 size_t rem = packetElems - toCopy;
                 _ringBuffer.resize(rem * 2);
-                for (size_t i = 0; i < rem * 2; ++i) _ringBuffer[i] = static_cast<float>(src[toCopy * 2 + i]) * norm;
+                const int16_t* remSrc = src + toCopy * 2;
+                for (size_t i = 0; i < rem * 2; ++i) _ringBuffer[i] = static_cast<float>(remSrc[i]) * norm;
                 _ringCount = rem;
             }
-            return static_cast<int>(toCopy);
+            totalRead += toCopy;
         }
     }
+
+    return static_cast<int>(totalRead);
 }
+
 
 
