@@ -349,6 +349,10 @@ void SDRPPClient::parseDynamicCapabilities(const std::vector<uint8_t>& uiBuffer)
         _currentCaps = prevCaps;
         return;
     }
+    _currentCaps.gains = prevCaps.gains;
+    _currentCaps.gainWidgets = prevCaps.gainWidgets;
+    _currentCaps.gainIsFloat = prevCaps.gainIsFloat;
+    _currentCaps.gainOrder = prevCaps.gainOrder;
 
     std::string payloadStr(reinterpret_cast<const char*>(uiBuffer.data()), uiBuffer.size());
 
@@ -696,12 +700,8 @@ bool SDRPPClient::selectDevice(const std::string& sourceName, const std::string&
         }
 
         SDRHardwareCaps initialCaps = _currentCaps;
-        mergedCaps.gains.clear();
-        mergedCaps.gainWidgets.clear();
-        mergedCaps.gainIsFloat.clear();
-        mergedCaps.gainOrder.clear();
 
-        struct timeval shortTv { 0, 80000 };
+        struct timeval shortTv { 0, 300000 };
         setsockopt(_controlSocket, SOL_SOCKET, SO_RCVTIMEO, (const char*)&shortTv, sizeof(shortTv));
 
         for (size_t idx = 0; idx < choiceItem.choiceWidgets.size(); ++idx) {
@@ -717,10 +717,13 @@ bool SDRPPClient::selectDevice(const std::string& sourceName, const std::string&
                 continue;
             }
 
-            sendWidgetBool(choiceItem.choiceWidgets.at(idx), true);
-            usleep(40000);
+            std::vector<char> drainBuf(4096);
+            while (recv(_controlSocket, drainBuf.data(), drainBuf.size(), MSG_DONTWAIT) > 0) {}
 
-            for (int attempt = 0; attempt < 3; ++attempt) {
+            sendWidgetBool(choiceItem.choiceWidgets.at(idx), true);
+            usleep(100000);
+
+            for (int attempt = 0; attempt < 5; ++attempt) {
                 uint32_t op = 0, len = 0;
                 if (!recvAll(_controlSocket, &op, 4, 0) || !recvAll(_controlSocket, &len, 4, 0)) break;
                 if (len < 8 || len > 500000) break;
@@ -751,9 +754,12 @@ bool SDRPPClient::selectDevice(const std::string& sourceName, const std::string&
             }
         }
 
+        std::vector<char> drainBuf(4096);
+        while (recv(_controlSocket, drainBuf.data(), drainBuf.size(), MSG_DONTWAIT) > 0) {}
+
         sendWidgetBool(choiceItem.choiceWidgets.at(initialIdx), true);
-        usleep(30000);
-        for (int attempt = 0; attempt < 3; ++attempt) {
+        usleep(100000);
+        for (int attempt = 0; attempt < 5; ++attempt) {
             uint32_t op = 0, len = 0;
             if (!recvAll(_controlSocket, &op, 4, 0) || !recvAll(_controlSocket, &len, 4, 0)) break;
             if (len < 8 || len > 500000) break;
@@ -761,10 +767,12 @@ bool SDRPPClient::selectDevice(const std::string& sourceName, const std::string&
             if (!b.empty() && !recvAll(_controlSocket, b.data(), b.size(), 0)) break;
             if (op == 1) break;
         }
+
+        struct timeval normalTv { 2, 0 };
+        setsockopt(_controlSocket, SOL_SOCKET, SO_RCVTIMEO, (const char*)&normalTv, sizeof(normalTv));
     }
 
     _currentCaps = mergedCaps;
-    usleep(50000);
     return true;
 }
 

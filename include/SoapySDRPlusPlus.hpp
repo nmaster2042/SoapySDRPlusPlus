@@ -65,6 +65,7 @@ private:
     double _currentSampleRate;
     double _currentFrequency;
     double _currentGain;
+    std::map<std::string, double> _stageGains;
     std::map<std::string, std::string> _settingValues;
     std::string _streamFormat;
     bool _agcEnabled = false;

@@ -297,6 +297,7 @@ void SoapySDRPlusPlus::setGain(const int, const size_t, const double value) {
 
 void SoapySDRPlusPlus::setGain(const int, const size_t, const std::string &name, const double value) {
     _currentGain = value;
+    _stageGains[name] = value;
     if (!_agcEnabled) {
         _client.setGain(name, value);
     }
@@ -480,6 +481,11 @@ void SoapySDRPlusPlus::writeSetting(const std::string &key, const std::string &v
                         break;
                     }
                 }
+                if (key == "gain_mode" && !_agcEnabled) {
+                    for (const auto& kv : _stageGains) {
+                        _client.setGain(kv.first, kv.second);
+                    }
+                }
             } else {
                 bool bVal = (value == "true" || value == "1");
                 _client.sendWidgetBool(s.widgetName, bVal);
@@ -542,8 +548,20 @@ int SoapySDRPlusPlus::activateStream(SoapySDR::Stream *, const int, const long l
 
     _client.setSampleRate(_currentSampleRate);
     _client.setFrequency(_currentFrequency);
+
+    for (const auto& kv : _settingValues) {
+        if (kv.first == "stream_format" || kv.first == "compression") continue;
+        writeSetting(kv.first, kv.second);
+    }
+
     if (!_agcEnabled) {
-        _client.setGain("", _currentGain);
+        if (!_stageGains.empty()) {
+            for (const auto& kv : _stageGains) {
+                _client.setGain(kv.first, kv.second);
+            }
+        } else {
+            _client.setGain("", _currentGain);
+        }
     }
 
     if (!_client.startStreaming()) {

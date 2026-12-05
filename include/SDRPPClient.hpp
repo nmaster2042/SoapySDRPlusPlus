@@ -42,6 +42,7 @@ public:
     bool connectToServer(const std::string& ip, int port);
     void disconnect();
     bool isConnected() const { return _controlSocket >= 0; }
+    bool isStreaming() const { return _isStreaming.load(); }
 
     int discoverActiveHardwareSlots(std::vector<std::string>& outLabels);
     std::vector<std::string> probeSourceDevices(int slotIndex);
