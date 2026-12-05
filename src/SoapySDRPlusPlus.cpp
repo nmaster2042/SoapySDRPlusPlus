@@ -150,13 +150,20 @@ std::vector<std::string> SoapySDRPlusPlus::listGains(const int, const size_t) co
     return names;
 }
 
-SoapySDR::Range SoapySDRPlusPlus::getGainRange(const int, const size_t) const {
-    const auto& gains = _client.getHardwareCaps().gains;
-    if (!gains.empty()) {
-        const auto& p = gains.begin()->second;
-        return SoapySDR::Range(p.first, p.second, 1.0);
+SoapySDR::Range SoapySDRPlusPlus::getGainRange(const int direction, const size_t) const {
+    if (direction == SOAPY_SDR_RX) {
+        const auto& caps = _client.getHardwareCaps();
+        if (!caps.gains.empty()) {
+            double totalMin = 0.0;
+            double totalMax = 0.0;
+            for (const auto& g : caps.gains) {
+                totalMin += g.second.first;
+                totalMax += g.second.second;
+            }
+            return SoapySDR::Range(totalMin, totalMax, 1.0);
+        }
     }
-    return SoapySDR::Range(0.0, 0.0, 1.0);
+    return SoapySDR::Range(0.0, 0.0);
 }
 
 SoapySDR::Range SoapySDRPlusPlus::getGainRange(const int, const size_t, const std::string &name) const {
