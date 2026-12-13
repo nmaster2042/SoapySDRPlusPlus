@@ -48,6 +48,9 @@ bool SDRPPClient::connectToServer(const std::string& ip, int port) {
     int flag = 1;
     setsockopt(_controlSocket, IPPROTO_TCP, TCP_NODELAY, (char *)&flag, sizeof(int));
 
+    int rcvBufSize = 2 * 1024 * 1024;
+    setsockopt(_controlSocket, SOL_SOCKET, SO_RCVBUF, (char *)&rcvBufSize, sizeof(int));
+
     struct timeval tv { 2, 0 };
     setsockopt(_controlSocket, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof(tv));
     setsockopt(_controlSocket, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof(tv));

@@ -75,10 +75,18 @@ SoapySDRUtil --info
 
 ## Starting SDR++ Server (Important Best Practice)
 
-If you run **SDR++** both as a **server** and as a **GUI client** on the same machine, start the server with its own dedicated configuration directory (`-r`) so its native USB source modules do not collide with `soapy_source` on startup:
+To avoid configuration conflicts between `sdrpp_server` and a local `sdrpp` GUI client, run the server with a dedicated root directory (`-r`):
 
 ```bash
-sdrpp -r ~/.config/sdrpp-server -s
+mkdir -p ~/.config/sdrpp_server
+sdrpp -s -r ~/.config/sdrpp_server
+
+```
+Optional network flags (`-a` for bind address, `-p` for TCP port):
+
+```bash
+sdrpp -s -r ~/.config/sdrpp_server -a 0.0.0.0 -p 5259
+
 ```
 
 *(By default, the server listens on `0.0.0.0:5259`.)*
